@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Solar System</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="icon" type="image/png" href="image/solar-system.png" sizes="64x64" />
+  <style>
+    /* Mobile disclaimer overlay */
+    #mobileDisclaimer{
+      position:fixed;
+      inset:0;
+      display:none;
+      align-items:center;
+      justify-content:center;
+      background:linear-gradient(180deg, rgba(2,6,23,0.98), rgba(6,10,28,0.98));
+      color:#fff;
+      z-index:30000;
+      padding:24px;
+      text-align:center;
+      font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial;
+    }
+    #mobileDisclaimer .card{
+      max-width:420px;
+      width:100%;
+      background:rgba(0,0,0,0.45);
+      border-radius:12px;
+      padding:18px;
+      box-shadow:0 6px 24px rgba(0,0,0,0.6);
+    }
+    #mobileDisclaimer h2{margin:0 0 8px;font-size:18px}
+    #mobileDisclaimer p{margin:0 0 12px;color:#dfe7ff;opacity:0.95}
+    #mobileDisclaimer .actions{display:flex;gap:10px;justify-content:center;margin-top:12px}
+    #mobileDisclaimer button{padding:8px 12px;border-radius:8px;border:0;cursor:pointer;font-weight:600}
+    #mobileDisclaimer .primary{background:#1e88ff;color:#fff}
+    #mobileDisclaimer .muted{background:transparent;color:#fff;border:1px solid rgba(255,255,255,0.08)}
+    #mobileDisclaimer label{display:flex;gap:8px;align-items:center;justify-content:center;margin-top:10px;font-size:13px;color:#c7d3ff}
+  </style>
+</head>
+<body>
+  <canvas id="solarSystem"></canvas>
+
+  <!-- Mobile-only disclaimer overlay -->
+  <div id="mobileDisclaimer" role="dialog" aria-modal="true" aria-hidden="true">
+    <div class="card">
+      <h2>Best viewed on desktop</h2>
+      <p>This experience is optimized for desktop. Please open on a desktop for the full view.</p>
+    </div>
+  </div>
+
+  <!-- Simple audio controls for space ambience -->
+  <style>
+    /* tooltip for audio state */
+    .audio-wrap{position:fixed;right:12px;bottom:12px;z-index:20000;background:rgba(0,0,0,0.45);color:#fff;padding:8px;border-radius:8px;font-family:sans-serif;display:flex;gap:8px;align-items:center}
+    .audio-btn{background:transparent;border:0;color:#fff;cursor:pointer;padding:6px;display:flex;align-items:center;gap:6px;position:relative}
+    .audio-tooltip{position:absolute;bottom:calc(100% + 8px);right:0;background:rgba(0,0,0,0.8);color:#fff;padding:6px 8px;border-radius:6px;font-size:12px;white-space:nowrap;opacity:0;transform:translateY(6px);transition:opacity .12s ease,transform .12s ease;pointer-events:none}
+    .audio-btn:hover .audio-tooltip{opacity:1;transform:translateY(0)}
+  </style>
+  <div id="audioControls" class="audio-wrap">
+    <button id="ambToggle" class="audio-btn" title="audio">
+      <!-- simple speaker icon (SVG) -->
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M5 9V15H9L14 20V4L9 9H5Z" fill="white"/></svg>
+    </button>
+  </div>
+
+  <script>
+    // Mobile detection + disclaimer logic (non-interactive on mobile)
+    (function(){
+      const overlay = document.getElementById('mobileDisclaimer');
+      const canvas = document.getElementById('solarSystem');
+      function isMobile(){
+        if (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) return true;
+        if (Math.max(window.innerWidth, window.innerHeight) <= 900) return true;
+        const ua = navigator.userAgent || '';
+        return /Mobi|Android|iPhone|iPad|iPod|IEMobile|Opera Mini/i.test(ua);
+      }
+      try{
+        if (isMobile()){
+          overlay.style.display = 'flex';
+          overlay.setAttribute('aria-hidden','false');
+          // keep canvas hidden on mobile; no controls to dismiss
+          canvas.style.visibility = 'hidden';
+        }
+      }catch(e){ /* ignore */ }
+    })();
+  </script>
+
+  <!-- Gunakan ES Module -->
+  <script type="module" src="main.js"></script>
+</body>
+</html>
