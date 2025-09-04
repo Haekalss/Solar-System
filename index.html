@@ -53,14 +53,42 @@
   <style>
     /* tooltip for audio state */
     .audio-wrap{position:fixed;right:12px;bottom:12px;z-index:20000;background:rgba(0,0,0,0.45);color:#fff;padding:8px;border-radius:8px;font-family:sans-serif;display:flex;gap:8px;align-items:center}
-    .audio-btn{background:transparent;border:0;color:#fff;cursor:pointer;padding:6px;display:flex;align-items:center;gap:6px;position:relative}
-    .audio-tooltip{position:absolute;bottom:calc(100% + 8px);right:0;background:rgba(0,0,0,0.8);color:#fff;padding:6px 8px;border-radius:6px;font-size:12px;white-space:nowrap;opacity:0;transform:translateY(6px);transition:opacity .12s ease,transform .12s ease;pointer-events:none}
+    /* make controls visually subdued when the pointer isn't over them on pointer-capable devices */
+    @media (hover: hover) and (pointer: fine) {
+      .audio-wrap { opacity: 0.28; transition: opacity 180ms ease; }
+      .audio-wrap:hover, .audio-wrap:focus-within { opacity: 1; }
+    }
+  .audio-btn{background:transparent;border:0;color:#fff;cursor:pointer;padding:6px;display:flex;align-items:center;gap:8px;position:relative}
+  /* only enlarge the speed control icon slightly and center it to match audio icon visually */
+  #orbitSpeedToggle svg{width:24px;height:24px;flex:0 0 24px;display:inline-block;vertical-align:middle;transform:translateY(3px);}
+  .audio-tooltip{position:absolute;bottom:calc(100% + 8px);right:0;background:rgba(0,0,0,0.8);color:#fff;padding:6px 8px;border-radius:6px;font-size:12px;white-space:nowrap;opacity:0;transform:translateY(6px);transition:opacity .12s ease,transform .12s ease;pointer-events:none}
     .audio-btn:hover .audio-tooltip{opacity:1;transform:translateY(0)}
+  /* visible label next to the audio icon (like the slider label) */
+  .audio-label{font-size:13px;color:#dfe7ff;opacity:0.95;padding-left:6px;min-width:36px;text-align:center}
   </style>
   <div id="audioControls" class="audio-wrap">
-    <button id="ambToggle" class="audio-btn" title="audio">
-      <!-- simple speaker icon (SVG) -->
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M5 9V15H9L14 20V4L9 9H5Z" fill="white"/></svg>
+  <button id="ambToggle" class="audio-btn">
+  <!-- simple speaker icon (SVG) -->
+  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M5 9V15H9L14 20V4L9 9H5Z" fill="white"/></svg>
+  <span id="ambLabel" class="audio-label">Off</span>
+  <span class="audio-tooltip">Toggle Ambience</span>
+    </button>
+    <button id="orbitSpeedToggle" class="audio-btn">
+      <!-- icon orbit speed (space-themed speedometer) -->
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <!-- outer arc (gauge) -->
+        <path d="M3 12a9 9 0 0 1 18 0" stroke="white" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+        <!-- faint inner arc for depth -->
+        <path d="M5.2 12a6.8 6.8 0 0 1 13.6 0" stroke="rgba(255,255,255,0.12)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+        <!-- needle pointing slightly up-right -->
+        <path d="M11.9 12.2l3-3" stroke="white" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+        <!-- center hub -->
+        <circle cx="12" cy="12" r="0.95" fill="white"/>
+        <!-- small star to give 'space' feel -->
+        <polygon points="19.2,5.4 19.6,6.3 20.6,6.6 19.7,7.1 20.0,8.0 19.0,7.5 18.1,8.0 18.4,7.1 17.5,6.6 18.5,6.3" fill="white" opacity="0.95"/>
+      </svg>
+      <input id="orbitSpeedSlider" type="range" min="0.4" max="1" step="0.3" value="1" style="width:80px;vertical-align:middle;">
+      <span class="audio-tooltip">Slide to slow orbit</span>
     </button>
   </div>
 

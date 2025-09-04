@@ -30,12 +30,150 @@ if (!canvas) {
   // NOTE: renderer.physicallyCorrectLights removed in newer three.js; leave defaults
 }
 
+// --- Info panel (DOM overlay) --------------------------------------------------
+// create once and inject styles that match 'space' theme
+function _createInfoPanel() {
+  if (document.getElementById('ss-info-panel')) return;
+  const style = document.createElement('style');
+  style.textContent = `
+    /* Info panel base */
+    #ss-info-panel { position: fixed; right: 20px; top: 20px; width: 320px; max-width: calc(100% - 40px); color: #e6f7ff; font-family: Inter, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial; z-index: 99999; pointer-events: auto; transform-origin: center right; }
+    .ss-card { background: linear-gradient(180deg, rgba(6,10,20,0.92), rgba(8,12,28,0.88)); border: 1px solid rgba(120,160,255,0.06); border-radius: 12px; padding: 14px; box-shadow: 0 8px 30px rgba(0,0,20,0.6); backdrop-filter: blur(6px) saturate(120%); }
+    .ss-card h3 { margin:0 0 6px 0; font-size:18px; letter-spacing:0.6px; color:#fff; }
+    .ss-card .sub { color:#bcd8ff; font-size:13px; margin-bottom:8px; }
+    .ss-card .fact { font-size:13px; line-height:1.45; color:#dfefff; margin-top:8px; }
+    .ss-card .k-v { display:flex; justify-content:space-between; font-size:13px; color:#bcd8ff; }
+    .ss-close { position:absolute; right:8px; top:8px; width:28px; height:28px; border-radius:6px; background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.03); color:#cfe6ff; display:flex; align-items:center; justify-content:center; cursor:pointer; }
+    .ss-card .title-row { position:relative; padding-right:36px; }
+    /* show/hide transition */
+    #ss-info-panel { opacity: 0; transform: translateX(6px) scale(0.98); transition: opacity 260ms cubic-bezier(.2,.9,.2,1), transform 260ms cubic-bezier(.2,.9,.2,1); }
+    #ss-info-panel.ss-visible { opacity: 1; transform: translateX(0) scale(1); }
+    @media (max-width:600px){ #ss-info-panel { right:12px; left:12px; top:12px; width:auto; } }
+  /* programmatic fade when navigating between objects */
+  #ss-info-panel.ss-hidden-step { opacity: 0 !important; transform: translateY(6px) scale(0.98) !important; transition: opacity 260ms cubic-bezier(.2,.9,.2,1), transform 260ms cubic-bezier(.2,.9,.2,1); }
+  `;
+  document.head.appendChild(style);
+
+  const panel = document.createElement('div'); panel.id = 'ss-info-panel';
+  // include left/right nav buttons so user can change focused object (sun + planets)
+  panel.innerHTML = `<div class="ss-card" aria-live="polite"><div class="title-row"><button class="ss-close" title="Tutup">×</button><h3 id="ss-title"></h3><div class="sub" id="ss-sub"></div></div><div class="k-v"><div>Radius</div><div id="ss-radius"></div></div><div class="k-v"><div>Jarak dari Matahari</div><div id="ss-distance"></div></div><div class="fact" id="ss-fact"></div></div>`;
+  // create nav buttons and place them in a row below the card
+  const btnPrev = document.createElement('button'); btnPrev.className = 'ss-nav'; btnPrev.title = 'Sebelumnya'; btnPrev.type = 'button'; btnPrev.textContent = '‹';
+  const btnNext = document.createElement('button'); btnNext.className = 'ss-nav'; btnNext.title = 'Berikutnya'; btnNext.type = 'button'; btnNext.textContent = '›';
+  const navRow = document.createElement('div'); navRow.className = 'ss-nav-row';
+  navRow.appendChild(btnPrev); navRow.appendChild(btnNext);
+  const navCss = document.createElement('style');
+  navCss.textContent = `
+    .ss-nav-row { display:flex; gap:10px; justify-content:center; margin-top:10px; }
+    .ss-nav { width:40px; height:36px; border-radius:8px; border:1px solid rgba(255,255,255,0.06); background: rgba(8,12,20,0.76); color: #e6f7ff; font-size:20px; display:flex; align-items:center; justify-content:center; cursor:pointer; transition: transform 420ms cubic-bezier(.2,.9,.2,1), opacity 300ms ease; }
+    .ss-nav:active { transform: scale(0.96); }
+    @media (max-width:600px){ .ss-nav-row { display:flex; gap:8px; } }
+  `;
+  document.head.appendChild(navCss);
+  document.body.appendChild(panel);
+  // insert nav row inside panel so it's visually below the card
+  panel.appendChild(navRow);
+  // wire up nav events (functions navigateFocus will be defined later)
+  btnPrev.addEventListener('click', function (ev) { ev.stopPropagation(); try { navigateFocus(-1, { keepPanel: true }); } catch(e) {} });
+  btnNext.addEventListener('click', function (ev) { ev.stopPropagation(); try { navigateFocus(1, { keepPanel: true }); } catch(e) {} });
+  panel.querySelector('.ss-close').addEventListener('click', function (ev) { ev.stopPropagation(); hideInfo(true); });
+  panel.style.display = 'none';
+}
+
+// Planet/sun info data (Indonesian) - keys match planet.userData.name and 'Matahari'
+const SS_INFO_DATA = {
+  'Matahari': {
+    title: 'Matahari',
+    sub: 'Bintang pusat tata surya kita',
+    radius: '696.340 km',
+    distance: '0 km (pusat tata surya)',
+    fact: 'Mengandung 99.8% massa tata surya. Sumber energi utama bagi kehidupan di Bumi.'
+  },
+  'Merkurius': { title:'Merkurius', sub:'Planet terkecil', radius:'2.439 km', distance:'57,9 juta km', fact:'Planet terkecil di tata surya. Hampir tidak punya atmosfer. Permukaan penuh kawah seperti Bulan.' },
+  'Venus': { title:'Venus', sub:'Planet terpanas', radius:'6.052 km', distance:'108 juta km', fact:'Planet terpanas di tata surya. Atmosfer tebal CO₂, penuh awan asam sulfat. Disebut saudara kembar Bumi.' },
+  'Bumi': { title:'Bumi', sub:'Satu-satunya planet dengan kehidupan', radius:'6.371 km', distance:'150 juta km', fact:'Satu-satunya planet dengan kehidupan. 70% permukaan tertutup air. Punya satu satelit alami: Bulan.' },
+  'Mars': { title:'Mars', sub:'Planet Merah', radius:'3.389 km', distance:'227 juta km', fact:'Dikenal sebagai Planet Merah. Gunung tertinggi di tata surya: Olympus Mons. Kandidat utama koloni manusia.' },
+  'Jupiter': { title:'Jupiter', sub:'Planet terbesar', radius:'69.911 km', distance:'778 juta km', fact:'Planet terbesar di tata surya. Badai raksasa: Great Red Spot. Memiliki lebih dari 90 satelit.' },
+  'Saturnus': { title:'Saturnus', sub:'Planet bercincin', radius:'58.232 km', distance:'1,4 miliar km', fact:'Planet bercincin spektakuler. Gas raksasa kedua terbesar. Lebih dari 80 satelit.' },
+  'Uranus': { title:'Uranus', sub:'Planet es raksasa', radius:'25.362 km', distance:'2,9 miliar km', fact:'Planet es raksasa biru pucat. Rotasi miring 98°. Punya cincin samar.' },
+  'Neptunus': { title:'Neptunus', sub:'Planet terjauh', radius:'24.622 km', distance:'4,5 miliar km', fact:'Planet terjauh dari Matahari. Angin tercepat di tata surya (2.000 km/jam). Dikenal sebagai dewa laut Romawi.' }
+};
+
+function showInfoForName(name) {
+  _createInfoPanel();
+  const data = SS_INFO_DATA[name];
+  const panel = document.getElementById('ss-info-panel');
+  if (!data || !panel) return;
+  // if a programmatic hidden-step class was applied for transition, remove it so panel will show
+  panel.classList.remove('ss-hidden-step');
+  panel.querySelector('#ss-title').textContent = data.title;
+  panel.querySelector('#ss-sub').textContent = data.sub;
+  panel.querySelector('#ss-radius').textContent = data.radius;
+  panel.querySelector('#ss-distance').textContent = data.distance;
+  panel.querySelector('#ss-fact').textContent = data.fact;
+  // show with transition
+  panel.style.display = '';
+  // force reflow then add class to animate
+  void panel.offsetWidth;
+  panel.classList.add('ss-visible');
+}
+
+// hideInfo(userInitiated = true)
+// If userInitiated is true, remember that the user manually closed the panel and suppress automatic re-open.
+function hideInfo(userInitiated = true) {
+  const panel = document.getElementById('ss-info-panel');
+  if (panel) {
+    panel.classList.remove('ss-visible');
+    // hide after transition completes
+    setTimeout(() => { try { panel.style.display = 'none'; } catch (e) {} }, 300);
+  }
+  // only set userClosedInfo when the user explicitly closes the UI
+  if (userInitiated) userClosedInfo = true;
+}
+
+// helper to show based on object
+function showInfoForObject(obj) {
+  if (!obj) return;
+  if (obj === sun) { showInfoForName('Matahari'); return; }
+  const name = obj.userData && obj.userData.name ? obj.userData.name : null;
+  if (name) showInfoForName(name);
+}
+
+// Auto-hide/show behavior based on camera zoom distance
+const INFO_HIDE_DISTANCE = 100; // world units
+let lastInfoRef = null; // { type: 'name'|'obj', name: string, obj: Object3D }
+let infoHiddenDueToDistance = false;
+// if user manually closed the panel, suppress automatic re-show until user triggers show again
+let userClosedInfo = false;
+
+// track last shown when showing/hiding
+const _orig_showInfoForName = showInfoForName;
+showInfoForName = function(name) {
+  lastInfoRef = { type: 'name', name };
+  infoHiddenDueToDistance = false;
+  userClosedInfo = false; // opened programmatically, clear user-closed suppression
+  _orig_showInfoForName(name);
+};
+const _orig_showInfoForObject = showInfoForObject;
+showInfoForObject = function(obj) {
+  if (!obj) return;
+  lastInfoRef = { type: 'obj', obj };
+  infoHiddenDueToDistance = false;
+  userClosedInfo = false; // opened programmatically, clear user-closed suppression
+  _orig_showInfoForObject(obj);
+};
+
+
 // Controls
 let controls;
+// zoom limits: normal default and a slightly larger min distance when target is the Sun
+const DEFAULT_MIN_DISTANCE = 20;
+const SUN_MIN_DISTANCE = 40;
+const SUN_TARGET_EPS = 1.5; // how close controls.target must be to sun to be considered "at sun"
 if (canvas) {
   controls = new OrbitControls(camera, canvas);
   controls.enableDamping = true;
-  controls.minDistance = 20;
+  controls.minDistance = DEFAULT_MIN_DISTANCE;
   controls.maxDistance = 300;
   // Rotation limits (prevent flipping too far up/down or unlimited spin left/right)
   // minPolarAngle = how far you can go up (0 = top), maxPolarAngle = how far you can go down (PI = bottom)
@@ -77,6 +215,29 @@ if (canvas) {
     camera.position.y = clamp(camera.position.y, cameraBounds.minY, cameraBounds.maxY);
     camera.position.z = clamp(camera.position.z, cameraBounds.minZ, cameraBounds.maxZ);
   };
+
+  // track when user is interacting so automatic camera lerps don't fight input
+  // NOTE: do not re-declare _userInteracting here (it's declared at top-level) so the
+  // animate() loop sees the same flag the controls listeners toggle.
+  controls.addEventListener && controls.addEventListener('start', () => { _userInteracting = true; });
+  controls.addEventListener && controls.addEventListener('end', () => {
+    _userInteracting = false;
+    // when user stops interacting, update followOffset so follow continues from new camera position
+    try {
+      if (focusState.followStar && focusState.starFocus && focusState.starFocus.pointsObj === extraStars && focusState.starFocus.index >= 0) {
+        const posAttr = extraStars.geometry.getAttribute('position');
+        const idx = focusState.starFocus.index;
+        const starPos = new THREE.Vector3(posAttr.getX(idx), posAttr.getY(idx), posAttr.getZ(idx));
+        focusState.followOffset.copy(camera.position).sub(starPos);
+      }
+      if (focusState.followObject && focusState.followObjectRef) {
+        const objPos = new THREE.Vector3();
+        if (focusState.followObjectRef.getWorldPosition) focusState.followObjectRef.getWorldPosition(objPos);
+        else objPos.copy(focusState.followObjectRef.position);
+        focusState.followOffset.copy(camera.position).sub(objPos);
+      }
+    } catch (e) { /* ignore */ }
+  });
 }
 
 // === Lighting ===
@@ -291,8 +452,133 @@ const _clock = new THREE.Clock();
 
 const raycaster = new THREE.Raycaster();
 const mouse = new THREE.Vector2();
-const CLICKABLE_DISTANCE = 200; // max camera->object distance to allow click-to-focus
-const FOCUS_DURATION = 900; // ms
+const CLICKABLE_DISTANCE = 235; // max camera->object distance to allow click-to-focus (increased)
+const FOCUS_DURATION = 450; // ms (snappier)
+const NAV_FOCUS_DURATION = 600; // ms for nav toggles (snappier)
+
+// objects that can be clicked (planets + sun). Forward-declared so event listeners
+// defined earlier can reference it without Temporal Dead Zone issues.
+let clickables = [];
+
+// Build an ordered list of focusable objects: sun first, then planets in their current order
+function buildFocusList() {
+  const list = [];
+  if (sun) list.push(sun);
+  if (planets && planets.length) {
+    for (let i = 0; i < planets.length; i++) list.push(planets[i]);
+  }
+  return list;
+}
+
+// helper: find currently focused index within focus list (by comparing object refs or lastInfoRef)
+function getActiveFocusIndex() {
+  const list = buildFocusList();
+  // prefer the followObjectRef if set
+  if (focusState && focusState.followObjectRef) {
+    for (let i = 0; i < list.length; i++) if (list[i] === focusState.followObjectRef) return i;
+  }
+  // fallback: if lastInfoRef points to an object, use that
+  if (lastInfoRef && lastInfoRef.type === 'obj' && lastInfoRef.obj) {
+    for (let i = 0; i < list.length; i++) if (list[i] === lastInfoRef.obj) return i;
+  }
+  // fallback: choose index based on controls.target proximity
+  if (controls) {
+    const tgt = controls.target;
+    let best = 0; let bestD = Infinity;
+    for (let i = 0; i < list.length; i++) {
+      const p = new THREE.Vector3();
+      if (list[i].getWorldPosition) list[i].getWorldPosition(p); else p.copy(list[i].position || new THREE.Vector3());
+      const d = tgt.distanceTo(p);
+      if (d < bestD) { bestD = d; best = i; }
+    }
+    return best;
+  }
+  return 0;
+}
+
+// navigateFocus(dir): dir = +1 for next, -1 for prev. Wraps around and focuses the selected object and shows its info.
+// fade the panel programmatically then run callback (preserves userClosedInfo semantics)
+function fadeOutPanelThen(cb, delay = 260) {
+  const panel = document.getElementById('ss-info-panel');
+  if (!panel) return setTimeout(cb, delay);
+  // apply programmatic hidden class (do not mark as userClosed)
+  panel.classList.add('ss-hidden-step');
+  // allow CSS to animate then call callback
+  setTimeout(() => {
+    try { cb && cb(); } catch (e) {}
+  }, delay);
+}
+
+function navigateFocus(dir, opts = {}) {
+  const list = buildFocusList();
+  if (!list || !list.length) return;
+  // briefly disable nav buttons to prevent repeated triggers
+  const _disableNavButtons = (d) => {
+    const btns = document.querySelectorAll && document.querySelectorAll('.ss-nav');
+    if (!btns) return;
+      btns.forEach(b => {
+        b.disabled = d;
+        b.style.opacity = d ? '0.5' : '1';
+      });
+  };
+  _disableNavButtons(true);
+  const cur = getActiveFocusIndex();
+  let next = cur + (dir > 0 ? 1 : -1);
+  if (next < 0) next = list.length - 1;
+  if (next >= list.length) next = 0;
+  const obj = list[next];
+  if (!obj) return;
+  // If it's the sun, use the sun click behavior: if far -> focus, else show info
+  try {
+    const objWorldPos = new THREE.Vector3();
+    if (obj.getWorldPosition) obj.getWorldPosition(objWorldPos);
+    else if (obj.position) objWorldPos.copy(obj.position);
+    const camDistToObj = camera.position.distanceTo(objWorldPos);
+    if (obj === sun) {
+      if (camDistToObj > (SUN_MIN_DISTANCE + 6)) {
+        // focus on sun after fading panel (or immediately if keepPanel requested)
+        const doFocus = () => {
+          focusState.followObjectRef = obj;
+          focusState.followObject = false;
+          if (controls) controls.enabled = false;
+          // snap pivot to object immediately so camera motion feels immediate, then lerp camera position
+          try { if (controls) { controls.target.copy(objWorldPos); controls._clampTarget && controls._clampTarget(); } } catch(e) {}
+          startFocusOn(obj, opts.keepPanel ? NAV_FOCUS_DURATION : undefined);
+          // re-enable nav buttons after navigation duration
+          setTimeout(() => _disableNavButtons(false), opts.keepPanel ? NAV_FOCUS_DURATION : FOCUS_DURATION);
+        };
+        // Start camera motion immediately to avoid jump; fade panel in parallel if not keeping it
+        if (!opts.keepPanel) {
+          const panelEl = document.getElementById('ss-info-panel'); if (panelEl) panelEl.classList.add('ss-hidden-step');
+        }
+        doFocus();
+      } else {
+        // already near: just refresh/show info (no camera move). Show immediately if keepPanel, otherwise fade-then-show
+  const doShow = () => { showInfoForObject(obj); _disableNavButtons(false); };
+        focusState.followObjectRef = obj;
+        focusState.followObject = false;
+        focusState.followOffset.copy(camera.position).sub(objWorldPos);
+        if (controls) { controls.enabled = true; controls.enablePan = true; }
+  // show immediately; avoid delaying camera or panel to prevent jumpy behavior
+  doShow();
+      }
+    } else {
+      // planets: focus and use NAV_FOCUS_DURATION when triggered from nav buttons to make movement smoother
+      const doPlanetFocus = () => {
+  focusState.followObjectRef = obj;
+  if (controls) controls.enabled = false;
+  try { if (controls) { controls.target.copy(objWorldPos); controls._clampTarget && controls._clampTarget(); } } catch(e) {}
+  startFocusOn(obj, opts.keepPanel ? NAV_FOCUS_DURATION : undefined);
+  setTimeout(() => _disableNavButtons(false), opts.keepPanel ? NAV_FOCUS_DURATION : FOCUS_DURATION);
+      };
+      // start motion immediately; fade panel in parallel if not keeping it
+      if (!opts.keepPanel) {
+        const panelEl = document.getElementById('ss-info-panel'); if (panelEl) panelEl.classList.add('ss-hidden-step');
+      }
+      doPlanetFocus();
+    }
+  } catch (e) {}
+}
 
 let focusState = {
   active: false,
@@ -308,13 +594,32 @@ focusState.starFocus = { pointsObj: null, index: -1 };
 // when a focus completes on a moving star, follow it using this offset
 focusState.followStar = false;
 focusState.followOffset = new THREE.Vector3();
+// follow for arbitrary Mesh objects (sun, planets, moons)
+focusState.followObjectRef = null;
+focusState.followObject = false;
+
+// smooth lerp for controls.target only (used by Escape to recenter smoothly)
+const targetLerp = {
+  active: false,
+  from: new THREE.Vector3(),
+  to: new THREE.Vector3(),
+  t: 0,
+  duration: 600
+};
+
+// whether the user is currently interacting with controls (dragging/zooming)
+let _userInteracting = false;
+// pointer drag detection to avoid firing click after a rotate drag
+let pointerDownPos = null;
+let suppressClick = false;
 
 // focus to a world position (Vector3). radiusHint allows closer/farther framing
-function startFocusOnPosition(worldPos, radiusHint = 3) {
+// startFocusOnPosition(worldPos, radiusHint = 3, durationOverride = null, desiredDistanceOverride = null)
+function startFocusOnPosition(worldPos, radiusHint = 3, durationOverride = null, desiredDistanceOverride = null) {
   if (!worldPos) return;
   const objPos = worldPos.clone();
-  // desired camera distance based on hint
-  let desiredDistance = Math.max(radiusHint * 4, 6);
+  // desired camera distance based on hint or explicit override
+  let desiredDistance = (typeof desiredDistanceOverride === 'number' && desiredDistanceOverride > 0) ? desiredDistanceOverride : Math.max(radiusHint * 4, 6);
 
   // compute direction from object to current camera and place camera at desiredDistance
   const dir = new THREE.Vector3().subVectors(camera.position, objPos).normalize();
@@ -328,7 +633,7 @@ function startFocusOnPosition(worldPos, radiusHint = 3) {
   focusState.fromTarget.copy(controls.target);
   focusState.toTarget.copy(objPos);
   focusState.t = 0;
-  focusState.duration = FOCUS_DURATION;
+  focusState.duration = (typeof durationOverride === 'number' && durationOverride > 0) ? durationOverride : FOCUS_DURATION;
 }
 
 function startFocusOn(object) {
@@ -345,18 +650,48 @@ function startFocusOn(object) {
   if (object.geometry && object.geometry.parameters && object.geometry.parameters.radius) {
     radius = object.geometry.parameters.radius;
   }
-  startFocusOnPosition(objPos, radius);
+  // determine if object provides a desired focus distance
+  const desiredDist = object && object.userData && typeof object.userData.focusDistance === 'number' ? object.userData.focusDistance : null;
+  if (arguments.length > 1) {
+    const dur = arguments[1];
+    startFocusOnPosition(objPos, radius, dur, desiredDist);
+  } else {
+    startFocusOnPosition(objPos, radius, undefined, desiredDist);
+  }
 }
 
 function resetFocusToSun() {
-  // focus back to sun and move camera to a pleasing distance
-  // clear star follow state
-  focusState.starFocus.pointsObj = null;
-  focusState.starFocus.index = -1;
+  // Reset center to sun but do NOT move camera (preserve zoom/distance).
+  if (focusState && focusState.starFocus) {
+    focusState.starFocus.pointsObj = null;
+    focusState.starFocus.index = -1;
+  }
   focusState.followStar = false;
-  // re-enable controls
-  if (controls) controls.enabled = true;
-  startFocusOn(sun);
+  focusState.followObjectRef = null;
+  focusState.followObject = false;
+  if (controls) {
+    controls.enabled = true;
+    controls.enablePan = true;
+  }
+  // set the orbital center position to sun's position but do NOT mutate controls.target yet
+  try {
+    const sunPos = new THREE.Vector3();
+    if (sun.getWorldPosition) sun.getWorldPosition(sunPos);
+    else sunPos.copy(sun.position);
+    currentCenterObject = sun;
+    currentCenterPosition.copy(sunPos);
+    // start a smooth lerp of the controls.target toward the sun
+    if (controls) {
+      targetLerp.active = true;
+      targetLerp.from.copy(controls.target);
+      targetLerp.to.copy(sunPos);
+      targetLerp.t = 0;
+      targetLerp.duration = 600;
+    }
+  } catch (e) { /* ignore */ }
+  // Do not show info when recentering via Escape. Clear last info reference and hide panel.
+  try { lastInfoRef = null; hideInfo(false); } catch (e) {}
+  
 }
 
 // clear follow state without moving camera (used for ESC or clicking empty space)
@@ -366,78 +701,174 @@ function clearFollow() {
     focusState.starFocus.index = -1;
   }
   focusState.followStar = false;
+  // clear mesh follow state
+  focusState.followObjectRef = null;
+  focusState.followObject = false;
   // re-enable manual controls
-  if (controls) controls.enabled = true;
+  if (controls) {
+    controls.enabled = true;
+    controls.enablePan = true;
+  }
+  // hide info panel when follow is cleared
+  try { hideInfo(false); } catch (e) {}
+  // forget last shown info reference
+  lastInfoRef = null;
+}
+
+// helper: check if an object is effectively already focused (target near object or already following)
+function isCurrentlyFocused(obj) {
+  if (!obj) return false;
+  try {
+    // if we're actively following this object
+    if (focusState.followObject && focusState.followObjectRef === obj) return true;
+    // if controls.target is very near the object's world position
+    const objPos = new THREE.Vector3();
+    if (obj.getWorldPosition) obj.getWorldPosition(objPos); else if (obj.position) objPos.copy(obj.position);
+    if (controls && controls.target.distanceTo(objPos) < 2.2) return true;
+    // fallback: if lastInfoRef points to this object (panel was shown recently)
+    if (lastInfoRef && lastInfoRef.obj === obj) return true;
+  } catch (e) {}
+  return false;
 }
 
 // click / pointer handler
 if (canvas) {
   canvas.addEventListener('click', function (ev) {
+  // ignore click if the pointer moved enough (user was dragging to rotate)
+  if (suppressClick) { suppressClick = false; return; }
     const rect = canvas.getBoundingClientRect();
     mouse.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
     mouse.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
     raycaster.setFromCamera(mouse, camera);
 
-    // build list of clickable objects: planets, moons, sun, and extraStars
-    const clickable = [];
-    planets.forEach(p => clickable.push(p));
-    moons.forEach(m => clickable.push(m));
-    clickable.push(sun);
-    if (extraStars) clickable.push(extraStars);
+    // Only planets are clickable. Raycast against planet meshes (non-recursive so children like
+    // glow sprites or rings are ignored).
+  const hits = raycaster.intersectObjects(clickables, false);
+    // find first valid hit (ignore objects explicitly marked unpickable)
+    const validHit = hits && hits.find && hits.find(h => !(h.object && h.object.userData && h.object.userData.unpickable));
+    if (validHit) {
+      const picked = validHit.object;
+      // compute world position and distance so planets only respond within CLICKABLE_DISTANCE
+      const objPos = new THREE.Vector3();
+      if (picked.getWorldPosition) picked.getWorldPosition(objPos);
+      else if (picked.position) objPos.copy(picked.position);
+      const dist = camera.position.distanceTo(objPos);
 
-    const hits = raycaster.intersectObjects(clickable, true);
-    // filter out any hits that belong to unpickable objects (nebula sprites)
-    const validHits = hits.filter(h => !(h.object && h.object.userData && h.object.userData.unpickable));
-    if (validHits.length > 0) {
-      const hit = validHits[0];
-      const picked = hit.object;
-      // If the hit is the Points starfield, use the intersection point
-      if (picked === extraStars && hit.point) {
-        // determine closest vertex index by scanning positions
-        const geom = extraStars.geometry;
-        const posAttr = geom.getAttribute('position');
-        let closestIdx = -1;
-        let closestDist = Infinity;
-        for (let i = 0; i < posAttr.count; i++) {
-          const vx = posAttr.getX(i);
-          const vy = posAttr.getY(i);
-          const vz = posAttr.getZ(i);
-          const d = hit.point.distanceToSquared(new THREE.Vector3(vx, vy, vz));
-          if (d < closestDist) { closestDist = d; closestIdx = i; }
+      // allow sun always; planets only if within CLICKABLE_DISTANCE
+      const isPlanetRoot = (planets.indexOf(picked) !== -1);
+      if (picked === sun || (isPlanetRoot && dist <= CLICKABLE_DISTANCE)) {
+        // clear any star follow state and any previous follow so the new focus always applies
+        if (focusState && focusState.starFocus) {
+          focusState.starFocus.pointsObj = null;
+          focusState.starFocus.index = -1;
         }
-        if (closestIdx >= 0) {
-          // compute world pos of that star and set it as current center
-          const worldPos = new THREE.Vector3(posAttr.getX(closestIdx), posAttr.getY(closestIdx), posAttr.getZ(closestIdx));
-          // clear previous follow flags
-          clearFollow();
-          // set orbital center immediately so planets start orbiting the clicked star
-          setCenterToPosition(worldPos);
-          // mark this star as the focused star so focus/follow logic tracks it
-          focusState.starFocus.pointsObj = extraStars;
-          focusState.starFocus.index = closestIdx;
-          // smooth camera focus to that point
-          startFocusOnPosition(worldPos, 1.5);
-        }
-      } else {
-        // Focus camera to the picked object (planets/moons) but DO NOT change the orbital center.
-        // Only clicking the Sun or clicking a star point will change the system center.
-        clearFollow();
-        startFocusOn(picked);
-        // If user clicked the Sun itself, make it the center; otherwise keep existing center.
+        focusState.followStar = false;
+        // immediately stop following the previous object
+        focusState.followObject = false;
+        // set the new object to follow after focus completes
+        focusState.followObjectRef = picked;
+        // disable controls during smooth focus to avoid input fighting the lerp
+        if (controls) controls.enabled = false;
+        // Clicking logic: if Sun and already focused -> show info immediately (like planets)
         if (picked === sun) {
-          setCenterToObject(picked);
+          try {
+            const objWorldPos = new THREE.Vector3();
+            if (picked.getWorldPosition) picked.getWorldPosition(objWorldPos);
+            else if (picked.position) objWorldPos.copy(picked.position);
+            const camDistToSun = camera.position.distanceTo(objWorldPos);
+            // if camera is sufficiently far, clicking Sun should zoom/focus on it
+            if (camDistToSun > (SUN_MIN_DISTANCE + 6)) {
+              if (controls) controls.enablePan = true;
+              startFocusOn(picked);
+            } else {
+              // already near: show info immediately (no auto-follow)
+              try { showInfoForObject(picked); } catch (e) {}
+              try {
+                focusState.followObjectRef = picked;
+                focusState.followObject = false;
+                focusState.followOffset.copy(camera.position).sub(objWorldPos);
+                if (controls) { controls.enabled = true; controls.enablePan = true; }
+              } catch (e) { if (controls) controls.enabled = true; }
+            }
+          } catch (e) {
+            // fallback: ensure click still triggers focus
+            if (controls) controls.enablePan = true;
+            startFocusOn(picked);
+          }
+        } else if (isCurrentlyFocused(picked)) {
+          // if this non-sun object is already focused, just show the info panel and don't refocus
+          try { showInfoForObject(picked); } catch (e) {}
+          // ensure we continue following this object from the camera's current position
+          try {
+            focusState.followObjectRef = picked;
+            focusState.followObject = true;
+            const objWorldPos = new THREE.Vector3();
+            if (picked.getWorldPosition) picked.getWorldPosition(objWorldPos);
+            else if (picked.position) objWorldPos.copy(picked.position);
+            focusState.followOffset.copy(camera.position).sub(objWorldPos);
+            // allow rotation/zoom but prevent panning so it rotates around the object
+            if (controls) { controls.enabled = true; controls.enablePan = false; }
+          } catch (e) { if (controls) controls.enabled = true; }
+        } else {
+          // normal focus for planets
+          startFocusOn(picked);
         }
       }
     } else {
-      // clicked empty space -> clear any follow/focus state but do not move the camera target
-      clearFollow();
+      // clicked empty space -> do nothing (do not change focus or camera)
+      // clearFollow() is intentionally not called here so clicking empty space
+      // doesn't affect camera state. Use Escape to reset to sun if desired.
     }
   }, false);
+
+  // pointer move: change cursor when hovering planets
+  canvas.addEventListener('pointermove', function (ev) {
+    const rect = canvas.getBoundingClientRect();
+    mouse.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
+    mouse.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
+    raycaster.setFromCamera(mouse, camera);
+  // non-recursive so only root planet meshes count as hover targets
+  const hits = raycaster.intersectObjects(clickables, false);
+  const hover = hits && hits.find && hits.find(h => !(h.object && h.object.userData && h.object.userData.unpickable));
+  if (hover) {
+    const hovered = hover.object;
+    const hvPos = new THREE.Vector3();
+    if (hovered.getWorldPosition) hovered.getWorldPosition(hvPos);
+    else if (hovered.position) hvPos.copy(hovered.position);
+    const hdist = camera.position.distanceTo(hvPos);
+    if (hovered === sun || (planets.indexOf(hovered) !== -1 && hdist <= CLICKABLE_DISTANCE)) canvas.style.cursor = 'pointer'; else canvas.style.cursor = '';
+  } else canvas.style.cursor = '';
+    // if pointer is down, detect significant movement -> treat as drag and suppress the click
+    if (pointerDownPos) {
+      const dx = ev.clientX - pointerDownPos.x;
+      const dy = ev.clientY - pointerDownPos.y;
+      const dist2 = dx*dx + dy*dy;
+      // threshold ~6 pixels
+      if (dist2 > (6 * 6)) suppressClick = true;
+    }
+  }, { passive: true });
+
+  // pointerdown / pointerup to track dragging vs click
+  canvas.addEventListener('pointerdown', (ev) => {
+    pointerDownPos = { x: ev.clientX, y: ev.clientY };
+    suppressClick = false;
+  }, { passive: true });
+  canvas.addEventListener('pointerup', (ev) => {
+    // on pointerup we clear the down position after a short delay so click handler can check suppressClick
+    setTimeout(() => { pointerDownPos = null; }, 0);
+  }, { passive: true });
 }
 
 // keyboard: Escape to reset focus to sun
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' || e.key === 'Esc') resetFocusToSun();
+  // left/right arrows navigate the info focus when panel is visible
+  if (e.key === 'ArrowLeft') {
+    try { navigateFocus(-1); } catch (err) {}
+  }
+  if (e.key === 'ArrowRight') {
+    try { navigateFocus(1); } catch (err) {}
+  }
 });
 
 // === Matahari ===
@@ -446,6 +877,11 @@ const sunGeometry = new THREE.SphereGeometry(10, 32, 32);
 const sunMaterial = new THREE.MeshPhysicalMaterial({ color: 0xfff1aa, roughness: 0.08, metalness: 0.0, emissive: 0xffd466, emissiveIntensity: 3.2 });
 const sun = new THREE.Mesh(sunGeometry, sunMaterial);
 scene.add(sun);
+// per-object focus distance for sun (enforced min zoom when targeting Sun)
+sun.userData = sun.userData || {};
+sun.userData.focusDistance = SUN_MIN_DISTANCE;
+// make sun clickable like planets
+clickables.push(sun);
 
 // generate a glow sprite for the sun
 function createGlowSprite(size = 512, inner = 'rgba(255,230,120,0.95)', outer = 'rgba(255,150,30,0.0)') {
@@ -848,6 +1284,12 @@ planetsData.forEach(p => {
 
   scene.add(planet);
   planets.push(planet);
+  // assign a per-object focus distance (how close camera should frame this body)
+  planet.userData = planet.userData || {};
+  // scale factor: make focus distance proportional to visual radius
+  planet.userData.focusDistance = Math.max(8, p.size * 6);
+  // include planet root in clickables (glow/ring children are intentionally excluded)
+  clickables.push(planet);
   // enable shadows on planets
   planet.castShadow = true;
   planet.receiveShadow = true;
@@ -1065,28 +1507,77 @@ window.addEventListener('load', () => {
     }
     // set a comfortable default maxed to device volume control. Use fixed master gain.
     try { _amb.setVolume(0.9); } catch (e) {}
-    let active = false;
+    let active = false; // ambience default off
     const stateEl = document.getElementById('ambState');
+    // update the visible textual state; accept an explicit value or fall back to `active`
     const setStateText = (isActive) => {
-      if (!stateEl) return;
-      stateEl.textContent = isActive ? 'Active' : 'Non-active';
+      const val = (typeof isActive === 'boolean') ? isActive : active;
+      // update optional textual state element if present
+      if (stateEl) stateEl.textContent = val ? 'Active' : 'Non-active';
+      // update tooltip inside the audio toggle button so hover shows current on/off
+      try {
+        const tip = document.querySelector('#ambToggle .audio-tooltip');
+      } catch (e) {
+        // ignore DOM errors
+      }
     };
 
+    // Orbit speed toggle logic
+    const orbitSpeedSlider = document.getElementById('orbitSpeedSlider');
+    let orbitSpeedFactor = 1.0;
+    if (orbitSpeedSlider) {
+      orbitSpeedSlider.addEventListener('input', () => {
+        // Snap ke level terdekat
+        let val = parseFloat(orbitSpeedSlider.value);
+        let snap;
+        if (val < 0.55) snap = 0.4;
+        else if (val < 0.85) snap = 0.7;
+        else snap = 1.0;
+        orbitSpeedSlider.value = snap;
+        orbitSpeedFactor = snap;
+      });
+    }
+    window.getOrbitSpeedFactor = () => orbitSpeedFactor;
+  // initialize visible state from the local `active` flag (safe if stateEl is missing)
+  setStateText(active);
     const updateIcon = (isActive) => {
       if (!toggle) return;
-      if (isActive) {
-        // normal speaker icon when playing
-        toggle.innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M5 9V15H9L14 20V4L9 9H5Z" fill="white"/></svg>';
-      } else {
-        // speaker with slash (muted) when inactive
-        toggle.innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M5 9V15H9L14 20V4L9 9H5Z" fill="white"/><path d="M2 2l20 20" stroke="white" stroke-width="1.6"/></svg>';
+      // update ikon dengan cara hanya ganti isi SVG, event listener dan tooltip tetap
+      if (toggle) {
+        if (isActive) {
+          toggle.innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M5 9V15H9L14 20V4L9 9H5Z" fill="white"/></svg>';
+        } else {
+          toggle.innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M5 9V15H9L14 20V4L9 9H5Z" fill="white"/><path d="M2 2l20 20" stroke="white" stroke-width="1.6"/></svg>';
+        }
       }
       setStateText(isActive);
+      toggle.disabled = false;
+      // Pasang ulang event listener setiap kali ikon diubah
+      toggle.onclick = async () => {
+        try {
+          if (!active) {
+            if (_amb && _amb.ctx && _amb.ctx.state === 'suspended') {
+              await _amb.ctx.resume();
+            }
+            await _amb.play();
+            active = true;
+          } else {
+            await _amb.pause();
+            active = false;
+          }
+        } catch (e) {}
+        updateIcon(active);
+      };
     };
-    updateIcon(false);
-    toggle.addEventListener('click', async () => {
+    updateIcon(false); // pastikan ambience off di awal
+    // Pastikan event listener hanya dipasang sekali pada tombol
+    toggle.onclick = async () => {
       try {
         if (!active) {
+          // always try resume context
+          if (_amb && _amb.ctx && _amb.ctx.state === 'suspended') {
+            await _amb.ctx.resume();
+          }
           await _amb.play();
           active = true;
         } else {
@@ -1097,7 +1588,7 @@ window.addEventListener('load', () => {
         // some browsers require user gesture to resume; ignore
       }
       updateIcon(active);
-    });
+    };
     // occasional shimmer for texture
     setInterval(()=>{ if (_amb) _amb.shimmer(); }, 9000 + Math.random() * 6000);
   } catch (e) { /* non-critical */ }
@@ -1107,17 +1598,18 @@ window.addEventListener('load', () => {
 function animate() {
   requestAnimationFrame(animate);
 
+  const orbitSpeedFactor = (typeof window.getOrbitSpeedFactor === 'function') ? window.getOrbitSpeedFactor() : 1.0;
   planets.forEach(p => {
     p.rotation.y += 0.01;
-    p.userData.angle += p.userData.speed;
-  // orbit around current center
-  p.position.x = currentCenterPosition.x + Math.cos(p.userData.angle) * p.userData.distance;
-  p.position.z = currentCenterPosition.z + Math.sin(p.userData.angle) * p.userData.distance;
+    p.userData.angle += p.userData.speed * orbitSpeedFactor;
+    // orbit around current center
+    p.position.x = currentCenterPosition.x + Math.cos(p.userData.angle) * p.userData.distance;
+    p.position.z = currentCenterPosition.z + Math.sin(p.userData.angle) * p.userData.distance;
   });
 
-  // animate moons orbiting their parent planets
+  // moon juga ikut faktor kecepatan orbit
   moons.forEach(m => {
-    m.userData.angle += m.userData.speed;
+    m.userData.angle += m.userData.speed * orbitSpeedFactor;
     const parent = planets[m.userData.parentPlanetIndex];
     if (parent) {
       const px = parent.position.x;
@@ -1194,12 +1686,8 @@ function animate() {
     }
   }
 
-  if (controls) {
-  controls.update();
-  // enforce pan/position bounds after controls update
-  if (typeof controls._clampTarget === 'function') controls._clampTarget();
-  if (typeof controls._clampCameraPosition === 'function') controls._clampCameraPosition();
-  }
+  // controls.update() will be called after follow/focus logic so it uses the
+  // potentially-updated controls.target (ensures rotation pivots around target)
 
   // ensure sun light and glow follow the sun mesh each frame
   if (sun) {
@@ -1348,30 +1836,160 @@ function animate() {
         const posAttr = extraStars.geometry.getAttribute('position');
         const idx = focusState.starFocus.index;
         const starPos = new THREE.Vector3(posAttr.getX(idx), posAttr.getY(idx), posAttr.getZ(idx));
-        focusState.followOffset.copy(camera.position).sub(starPos);
-        focusState.followStar = true;
-  // disable manual controls while auto-following so camera stays locked to the star
-  if (controls) controls.enabled = false;
+  focusState.followOffset.copy(camera.position).sub(starPos);
+  focusState.followStar = true;
+  // keep manual controls enabled so user can rotate/zoom while following
+  if (controls) controls.enabled = true;
       } else {
         focusState.followStar = false;
-  if (controls) controls.enabled = true;
+
+        // if user intended to follow a mesh object (sun, planet, moon), compute offset
+        // Special-case the sun: clicking the sun zooms in but should leave the camera free
+        // (no automatic following), so we do not enable followObject for the sun.
+        if (focusState.followObjectRef) {
+          // get world position of the object
+          const objWorldPos = new THREE.Vector3();
+          if (focusState.followObjectRef.getWorldPosition) {
+            focusState.followObjectRef.getWorldPosition(objWorldPos);
+          } else if (focusState.followObjectRef.position) {
+            objWorldPos.copy(focusState.followObjectRef.position);
+          }
+          focusState.followOffset.copy(camera.position).sub(objWorldPos);
+          // enforce per-object min zoom distance if provided
+          try {
+            const fud = focusState.followObjectRef.userData && typeof focusState.followObjectRef.userData.focusDistance === 'number' ? focusState.followObjectRef.userData.focusDistance : null;
+            if (fud !== null) {
+              // set controls.minDistance so user cannot zoom closer than the object's focusDistance
+              if (controls) controls.minDistance = Math.max(DEFAULT_MIN_DISTANCE, Math.round(fud * 0.6));
+            } else if (focusState.followObjectRef === sun) {
+              if (controls) controls.minDistance = Math.max(controls.minDistance || 0, SUN_MIN_DISTANCE);
+            }
+          } catch(e) {}
+          if (focusState.followObjectRef === sun) {
+            // For the sun: do not enable follow; allow free panning/rotation like default
+            focusState.followObject = false;
+            if (controls) {
+              controls.enabled = true;
+              controls.enablePan = true;
+            }
+          } else {
+            // For planets/moons: enable follow so camera tracks the object
+            focusState.followObject = true;
+            if (controls) controls.enabled = true;
+          }
+        } else {
+          focusState.followObject = false;
+          if (controls) controls.enabled = true;
+        }
+  // show info panel for the focused mesh (sun or planet)
+  try { if (focusState.followObjectRef) showInfoForObject(focusState.followObjectRef); } catch (e) {}
       }
     }
   }
+
+  // handle smooth controls.target lerp started by resetFocusToSun()
+  if (targetLerp.active) {
+    const dt = Math.min(1000 / 60, _clock.getDelta() * 1000);
+    targetLerp.t += dt;
+    const p = Math.min(1, targetLerp.t / targetLerp.duration);
+    const ease = p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2;
+    controls.target.lerpVectors(targetLerp.from, targetLerp.to, ease);
+    if (p >= 1) targetLerp.active = false;
+  }
+
+  // If user manually zooms into the Sun (reaching the enforced min distance), show info
+  try {
+    const sunPosChk = new THREE.Vector3();
+    if (sun && sun.getWorldPosition) sun.getWorldPosition(sunPosChk);
+    else if (sun && sun.position) sunPosChk.copy(sun.position);
+    const tgtChk = controls ? controls.target : new THREE.Vector3();
+  // Do not auto-show info when manually zooming to the Sun. Info for the Sun is shown only on click.
+  } catch (e) {}
+
+  // --- Info panel auto-hide based on zoom distance ---
+  try {
+    // compute distance between camera and current controls.target (the focused point)
+    const targetPoint = controls ? controls.target : new THREE.Vector3(0,0,0);
+    const camDist = camera.position.distanceTo(targetPoint);
+    if (camDist > INFO_HIDE_DISTANCE) {
+      // hide if currently visible (programmatic hide should not set userClosedInfo)
+      if (!infoHiddenDueToDistance) {
+        hideInfo(false);
+        infoHiddenDueToDistance = true;
+      }
+    } else {
+      // if previously hidden due to distance and we have a lastInfoRef, restore it
+      if (infoHiddenDueToDistance && lastInfoRef && !userClosedInfo) {
+        if (lastInfoRef.type === 'name') {
+          showInfoForName(lastInfoRef.name);
+        } else if (lastInfoRef.type === 'obj') {
+          showInfoForObject(lastInfoRef.obj);
+        }
+        infoHiddenDueToDistance = false;
+      }
+    }
+  } catch (e) { /* non-critical if DOM unavailable */ }
 
   // If following a star, update camera and controls.target to track it
   if (focusState.followStar && focusState.starFocus && focusState.starFocus.pointsObj === extraStars && focusState.starFocus.index >= 0) {
     const posAttr = extraStars.geometry.getAttribute('position');
     const idx = focusState.starFocus.index;
     const starPos = new THREE.Vector3(posAttr.getX(idx), posAttr.getY(idx), posAttr.getZ(idx));
-  // Smooth follow: lerp camera position and target towards starPos + offset
+  // Preserve offset: translate camera by how much the target moved this frame so distance stays constant.
+  const prevTarget = controls.target.clone();
+  // Smooth follow: lerp camera position towards starPos + offset so camera moves with the object when not interacting
   const desiredCam = new THREE.Vector3().copy(starPos).add(focusState.followOffset);
-  camera.position.lerp(desiredCam, 0.18);
-  controls.target.lerp(starPos, 0.2);
+  if (!_userInteracting) camera.position.lerp(desiredCam, 0.18);
+  // apply delta translation to keep camera offset consistent when target jumps
+  const deltaTarget = new THREE.Vector3().subVectors(starPos, prevTarget);
+  camera.position.add(deltaTarget);
+  // Lock the controls.target directly to the current object position so rotation pivots around it
+  controls.target.copy(starPos);
+  // While following, prevent panning (so drag rotates around target)
+  if (controls) controls.enablePan = false;
+    controls._clampTarget && controls._clampTarget();
+    controls._clampCameraPosition && controls._clampCameraPosition();
+  }
+  // If following a mesh object (sun, planet, moon), update camera and controls.target to track it
+  if (focusState.followObject && focusState.followObjectRef) {
+    const obj = focusState.followObjectRef;
+    const objWorldPos = new THREE.Vector3();
+    if (obj.getWorldPosition) obj.getWorldPosition(objWorldPos);
+    else if (obj.position) objWorldPos.copy(obj.position);
+  // Smooth follow: lerp camera position towards object world pos + offset
+  const desiredCamObj = new THREE.Vector3().copy(objWorldPos).add(focusState.followOffset);
+  const prevTargetObj = controls.target.clone();
+  if (!_userInteracting) camera.position.lerp(desiredCamObj, 0.18);
+  // translate camera by target delta so zoom distance stays the same
+  const deltaObj = new THREE.Vector3().subVectors(objWorldPos, prevTargetObj);
+  camera.position.add(deltaObj);
+  // Lock the controls.target directly to the object's world position so rotation pivots around it
+  controls.target.copy(objWorldPos);
+  // While following, disable panning
+  if (controls) controls.enablePan = false;
     controls._clampTarget && controls._clampTarget();
     controls._clampCameraPosition && controls._clampCameraPosition();
   }
   if (renderer) {
+    // update controls after we've potentially changed controls.target
+    if (controls) {
+      // enforce larger minDistance when target is the Sun so manual zoom cannot go too close
+      try {
+        const sunPosChk = new THREE.Vector3();
+        if (sun && sun.getWorldPosition) sun.getWorldPosition(sunPosChk);
+        else if (sun && sun.position) sunPosChk.copy(sun.position);
+        const tgt = controls.target || new THREE.Vector3();
+        if (tgt.distanceTo(sunPosChk) <= SUN_TARGET_EPS) {
+          controls.minDistance = Math.max(controls.minDistance || 0, SUN_MIN_DISTANCE);
+        } else {
+          // restore default if not targeting sun
+          controls.minDistance = DEFAULT_MIN_DISTANCE;
+        }
+      } catch (e) {}
+      controls.update();
+      if (typeof controls._clampTarget === 'function') controls._clampTarget();
+      if (typeof controls._clampCameraPosition === 'function') controls._clampCameraPosition();
+    }
     renderer.render(scene, camera);
   }
 }
