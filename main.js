@@ -179,13 +179,12 @@ if (canvas) {
   // minPolarAngle = how far you can go up (0 = top), maxPolarAngle = how far you can go down (PI = bottom)
   // allow full up/down rotation (no hard limit on X rotation)
   // allow completely free rotation on both axes (no clamp)
+  // allow full up/down rotation (no hard limit on X rotation)
   controls.minPolarAngle = -Infinity;
   controls.maxPolarAngle = Infinity;
+  // Allow unlimited horizontal rotation (full 360°)
   controls.minAzimuthAngle = -Infinity;
   controls.maxAzimuthAngle = Infinity;
-  // Limit azimuth (left/right). Use -PI..PI range; tighten to prevent full spin if desired
-  controls.minAzimuthAngle = -Math.PI * 0.75; // left limit
-  controls.maxAzimuthAngle = Math.PI * 0.75;  // right limit
 
   // Panning / target limits: define bounds for controls.target so user can't pan camera away
   const panBounds = {
@@ -873,8 +872,54 @@ window.addEventListener('keydown', (e) => {
 
 // === Matahari ===
 const sunGeometry = new THREE.SphereGeometry(10, 32, 32);
-// physical sun material with emissive color for stronger appearance
-const sunMaterial = new THREE.MeshPhysicalMaterial({ color: 0xfff1aa, roughness: 0.08, metalness: 0.0, emissive: 0xffd466, emissiveIntensity: 3.2 });
+// Sun: procedural texture (swirl, flare, variasi warna kuning/oranye)
+function generateSunTexture(w = 1024, h = 1024) {
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const ctx = c.getContext('2d');
+  // radial gradient base
+  const grad = ctx.createRadialGradient(w/2, h/2, w*0.10, w/2, h/2, w/2);
+  grad.addColorStop(0, '#fffbe6');
+  grad.addColorStop(0.16, '#ffe066');
+  grad.addColorStop(0.36, '#ffd13a');
+  grad.addColorStop(0.7, '#ffb300');
+  grad.addColorStop(1, '#ff7c00');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+  // swirl/flame (lebih besar dan tebal)
+  for (let i = 0; i < 28; i++) {
+    ctx.save();
+    ctx.globalAlpha = 0.18 + Math.random() * 0.18;
+    ctx.strokeStyle = `hsl(${38+Math.random()*44},100%,${55+Math.random()*25}%)`;
+    ctx.lineWidth = 18 + Math.random() * 22;
+    ctx.beginPath();
+    const cx = w/2, cy = h/2, r = w*0.38 + Math.random()*w*0.32;
+    let a0 = Math.random()*Math.PI*2;
+    for (let t = 0; t < Math.PI*2; t += 0.10) {
+      const angle = t + a0 + Math.sin(t*3+Math.random())*0.22;
+      ctx.lineTo(cx + Math.cos(angle) * r * (0.7 + Math.random()*0.3), cy + Math.sin(angle) * r * (0.7 + Math.random()*0.3));
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+  // noise dots (hot spots, lebih kontras)
+  for (let i = 0; i < 420; i++) {
+    const x = Math.random()*w, y = Math.random()*h, r = 14+Math.random()*28;
+    ctx.globalAlpha = 0.13 + Math.random()*0.18;
+    ctx.fillStyle = `hsl(${36+Math.random()*36},100%,${55+Math.random()*35}%)`;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI*2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  return c;
+}
+const sunTex = new THREE.CanvasTexture(generateSunTexture());
+sunTex.anisotropy = renderer ? renderer.capabilities.getMaxAnisotropy() : 1;
+sunTex.wrapS = sunTex.wrapT = THREE.ClampToEdgeWrapping;
+sunTex.encoding = THREE.sRGBEncoding;
+sunTex.needsUpdate = true;
+const sunMaterial = new THREE.MeshPhysicalMaterial({ map: sunTex, color: 0xffe066, roughness: 0.12, metalness: 0.0, emissive: 0xffd466, emissiveIntensity: 1.1 });
 const sun = new THREE.Mesh(sunGeometry, sunMaterial);
 scene.add(sun);
 // per-object focus distance for sun (enforced min zoom when targeting Sun)
@@ -958,107 +1003,226 @@ function generatePlanetTexture(baseColor, name = '', w = 1024, h = 512) {
 
   const n = name.toLowerCase();
   if (n.includes('bumi') || n.includes('earth')) {
-    // Earth-like: oceans + green/brown continents + clouds
+    // Bumi: lautan, benua, awan swirl, arus laut, variasi warna
     ctx.fillStyle = '#1a4f9c'; // deep ocean
     ctx.fillRect(0, 0, w, h);
-    // continents: random blobs
-    for (let i = 0; i < 12; i++) {
+    // continents: random blobs, lebih banyak variasi warna
+    for (let i = 0; i < 16; i++) {
       const cx = Math.random() * w;
       const cy = Math.random() * h;
       const rw = 120 + Math.random() * 220;
       const rh = 60 + Math.random() * 140;
       const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.max(rw, rh));
-      grad.addColorStop(0, shadeColor('#2f8a33', -10 + Math.random() * 20));
+      grad.addColorStop(0, shadeColor('#2f8a33', -20 + Math.random() * 40));
+      grad.addColorStop(0.7, shadeColor('#b2a16b', -10 + Math.random() * 30));
       grad.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.globalAlpha = 0.95;
+      ctx.globalAlpha = 0.93;
       ctx.fillStyle = grad;
       ctx.beginPath();
       ctx.ellipse(cx, cy, rw, rh, Math.random() * 0.6, 0, Math.PI * 2);
       ctx.fill();
     }
     // land details
-    noiseDots(200, () => shadeColor('#2f8a33', -10 + Math.random() * 30), [0.05, 0.2], 0.01);
-    // clouds
-    for (let i = 0; i < 60; i++) {
+    noiseDots(320, () => shadeColor('#2f8a33', -20 + Math.random() * 40), [0.09, 0.25], 0.013);
+    // swirl (arus laut)
+    for (let i = 0; i < 14; i++) {
+      ctx.save();
+      ctx.globalAlpha = 0.13 + Math.random() * 0.10;
+      ctx.strokeStyle = 'rgba(255,255,255,0.19)';
+      ctx.lineWidth = 2 + Math.random() * 2;
+      ctx.beginPath();
+      const cx = Math.random() * w, cy = Math.random() * h, r = 40 + Math.random() * 90;
+      for (let t = 0; t < Math.PI * 2; t += 0.13) {
+        const angle = t + Math.random() * 0.1;
+        ctx.lineTo(cx + Math.cos(angle) * r * (0.7 + Math.random() * 0.3), cy + Math.sin(angle) * r * (0.7 + Math.random() * 0.3));
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+    // clouds swirl
+    for (let i = 0; i < 90; i++) {
       const cx = Math.random() * w;
       const cy = Math.random() * h;
-      const rw = 60 + Math.random() * 160;
-      const rh = 20 + Math.random() * 80;
-      ctx.globalAlpha = 0.12 + Math.random() * 0.18;
-      ctx.fillStyle = 'rgba(255,255,255,0.9)';
+      const rw = 60 + Math.random() * 180;
+      const rh = 20 + Math.random() * 90;
+      ctx.globalAlpha = 0.15 + Math.random() * 0.22;
+      ctx.fillStyle = 'rgba(255,255,255,0.93)';
       ctx.beginPath();
       ctx.ellipse(cx, cy, rw, rh, Math.random() * 0.8, 0, Math.PI * 2);
       ctx.fill();
     }
   } else if (n.includes('mars')) {
-    // Mars: rusty base with darker regions and craters
+    // Mars: rusty base, bintik, kawah, guratan, variasi warna
     ctx.fillStyle = '#b54b2d';
     ctx.fillRect(0, 0, w, h);
-    noiseDots(800, () => shadeColor('#b54b2d', -15 + Math.random() * 30), [0.06, 0.25], 0.02);
+    noiseDots(1200, () => shadeColor('#b54b2d', -28 + Math.random() * 56), [0.10, 0.32], 0.025);
     // craters
-    for (let i = 0; i < 80; i++) {
+    for (let i = 0; i < 130; i++) {
       const x = Math.random() * w;
       const y = Math.random() * h;
-      const r = 6 + Math.random() * 28;
-      ctx.globalAlpha = 0.18 + Math.random() * 0.25;
-      ctx.fillStyle = 'rgba(0,0,0,0.12)';
+      const r = 8 + Math.random() * 36;
+      ctx.globalAlpha = 0.22 + Math.random() * 0.32;
+      ctx.fillStyle = 'rgba(0,0,0,0.14)';
       ctx.beginPath();
       ctx.arc(x, y, r, 0, Math.PI * 2);
       ctx.fill();
       ctx.globalAlpha = 1;
     }
+    // guratan permukaan
+    for (let i = 0; i < 14; i++) {
+      ctx.save();
+      ctx.globalAlpha = 0.13 + Math.random() * 0.10;
+      ctx.strokeStyle = 'rgba(255,255,255,0.13)';
+      ctx.lineWidth = 1.7 + Math.random();
+      ctx.beginPath();
+      const cx = Math.random() * w, cy = Math.random() * h, r = 60 + Math.random() * 80;
+      for (let t = 0; t < Math.PI * 2; t += 0.16) {
+        ctx.lineTo(cx + Math.cos(t) * r * (0.7 + Math.random() * 0.3), cy + Math.sin(t) * r * (0.7 + Math.random() * 0.3));
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
   } else if (n.includes('jupiter')) {
-    // Jupiter: horizontal bands and a large spot
-    const bands = 12;
+    // Jupiter: band horizontal, spot, swirl
+    const bands = 16;
     for (let i = 0; i < bands; i++) {
       const t = i / bands;
-      const col = shadeColor('#d99b6b', (Math.random() - 0.5) * 20);
+      const col = shadeColor('#d99b6b', (Math.random() - 0.5) * 24);
       ctx.fillStyle = col;
       const y = Math.floor(t * h);
-      ctx.fillRect(0, y, w, Math.ceil(h / bands) + Math.random() * 6);
+      ctx.fillRect(0, y, w, Math.ceil(h / bands) + Math.random() * 8);
+    }
+    // swirl tipis
+    for (let i = 0; i < 10; i++) {
+      ctx.save();
+      ctx.globalAlpha = 0.10 + Math.random() * 0.08;
+      ctx.strokeStyle = 'rgba(255,255,255,0.10)';
+      ctx.lineWidth = 2 + Math.random() * 2;
+      ctx.beginPath();
+      const cx = Math.random() * w, cy = Math.random() * h, r = 60 + Math.random() * 80;
+      for (let t = 0; t < Math.PI * 2; t += 0.13) {
+        ctx.lineTo(cx + Math.cos(t) * r * (0.7 + Math.random() * 0.3), cy + Math.sin(t) * r * (0.7 + Math.random() * 0.3));
+      }
+      ctx.stroke();
+      ctx.restore();
     }
     // add band noise
-    noiseDots(1200, null, [0.02, 0.08], 0.012);
-    // Great Red Spot-ish
-    ctx.globalAlpha = 0.9;
-    ctx.fillStyle = '#b85a3e';
-    ctx.beginPath();
-    ctx.ellipse(w * 0.6, h * 0.55, 110, 60, 0.6, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.globalAlpha = 1;
+    noiseDots(1400, null, [0.02, 0.09], 0.013);
+  // (Great Red Spot dihilangkan agar tidak mengganggu visual kartun)
   } else if (n.includes('saturnus') || n.includes('saturn')) {
-    // Saturn: pale base with subtle banding
+    // Saturnus: band halus, swirl, variasi warna lebih kontras
     ctx.fillStyle = '#d8c79a';
     ctx.fillRect(0, 0, w, h);
-    for (let i = 0; i < 8; i++) {
+    for (let i = 0; i < 18; i++) {
       const y = Math.random() * h;
-      ctx.globalAlpha = 0.06 + Math.random() * 0.08;
-      ctx.fillStyle = shadeColor('#d8c79a', (Math.random() - 0.5) * 12);
-      ctx.fillRect(0, y, w, 6 + Math.random() * 12);
+      ctx.globalAlpha = 0.09 + Math.random() * 0.11;
+      ctx.fillStyle = shadeColor('#d8c79a', (Math.random() - 0.5) * 22);
+      ctx.fillRect(0, y, w, 8 + Math.random() * 18);
     }
-    noiseDots(300, null, [0.02, 0.08], 0.015);
+    // swirl tipis
+    for (let i = 0; i < 10; i++) {
+      ctx.save();
+      ctx.globalAlpha = 0.13 + Math.random() * 0.09;
+      ctx.strokeStyle = 'rgba(255,255,255,0.13)';
+      ctx.lineWidth = 1.7 + Math.random();
+      ctx.beginPath();
+      const cx = Math.random() * w, cy = Math.random() * h, r = 40 + Math.random() * 70;
+      for (let t = 0; t < Math.PI * 2; t += 0.16) {
+        ctx.lineTo(cx + Math.cos(t) * r * (0.7 + Math.random() * 0.3), cy + Math.sin(t) * r * (0.7 + Math.random() * 0.3));
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+    noiseDots(600, null, [0.03, 0.11], 0.019);
   } else if (n.includes('uranus') || n.includes('uran')) {
+    // Uranus: swirl swirl swirl, band tipis, variasi biru/hijau
     ctx.fillStyle = '#76d0e6';
     ctx.fillRect(0, 0, w, h);
-    noiseDots(300, () => shadeColor('#76d0e6', -8 + Math.random() * 16), [0.03, 0.09], 0.02);
+    for (let i = 0; i < 14; i++) {
+      ctx.save();
+      ctx.globalAlpha = 0.13 + Math.random() * 0.09;
+      ctx.strokeStyle = 'rgba(255,255,255,0.15)';
+      ctx.lineWidth = 2.2 + Math.random();
+      ctx.beginPath();
+      const cx = Math.random() * w, cy = Math.random() * h, r = 40 + Math.random() * 90;
+      for (let t = 0; t < Math.PI * 2; t += 0.13) {
+        ctx.lineTo(cx + Math.cos(t) * r * (0.7 + Math.random() * 0.3), cy + Math.sin(t) * r * (0.7 + Math.random() * 0.3));
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+    for (let i = 0; i < 4; i++) {
+      ctx.globalAlpha = 0.09 + Math.random() * 0.08;
+      ctx.fillStyle = shadeColor('#76d0e6', (Math.random() - 0.5) * 18);
+      const y = Math.random() * h;
+      ctx.fillRect(0, y, w, 8 + Math.random() * 12);
+    }
+    noiseDots(600, () => shadeColor('#76d0e6', -16 + Math.random() * 32), [0.05, 0.13], 0.025);
   } else if (n.includes('neptunus') || n.includes('nept')) {
+    // Neptunus: swirl biru, band tipis, variasi biru
     ctx.fillStyle = '#2b6fd6';
     ctx.fillRect(0, 0, w, h);
-    noiseDots(400, () => shadeColor('#2b6fd6', -8 + Math.random() * 12), [0.03, 0.12], 0.02);
+    for (let i = 0; i < 12; i++) {
+      ctx.save();
+      ctx.globalAlpha = 0.14 + Math.random() * 0.10;
+      ctx.strokeStyle = 'rgba(255,255,255,0.15)';
+      ctx.lineWidth = 2.2 + Math.random();
+      ctx.beginPath();
+      const cx = Math.random() * w, cy = Math.random() * h, r = 40 + Math.random() * 90;
+      for (let t = 0; t < Math.PI * 2; t += 0.13) {
+        ctx.lineTo(cx + Math.cos(t) * r * (0.7 + Math.random() * 0.3), cy + Math.sin(t) * r * (0.7 + Math.random() * 0.3));
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+    for (let i = 0; i < 6; i++) {
+      ctx.globalAlpha = 0.10 + Math.random() * 0.09;
+      ctx.fillStyle = shadeColor('#2b6fd6', (Math.random() - 0.5) * 22);
+      const y = Math.random() * h;
+      ctx.fillRect(0, y, w, 10 + Math.random() * 16);
+    }
+    noiseDots(700, () => shadeColor('#2b6fd6', -18 + Math.random() * 36), [0.06, 0.16], 0.027);
   } else if (n.includes('venus') || n.includes('ven')) {
-    // Venus: yellowish, cloudy
+    // Venus: awan swirl kuning, variasi warna lebih kontras
     ctx.fillStyle = '#eecb8b';
     ctx.fillRect(0, 0, w, h);
-    for (let i = 0; i < 120; i++) {
-      ctx.globalAlpha = 0.025 + Math.random() * 0.06;
-      ctx.fillStyle = '#f2e6c2';
+    for (let i = 0; i < 180; i++) {
+      ctx.globalAlpha = 0.04 + Math.random() * 0.09;
+      ctx.fillStyle = shadeColor('#f2e6c2', (Math.random() - 0.5) * 18);
       const y = Math.random() * h;
-      ctx.fillRect(0, y, w, 1 + Math.random() * 4);
+      ctx.fillRect(0, y, w, 1 + Math.random() * 5);
     }
-    noiseDots(200, null, [0.02, 0.05], 0.02);
+    // swirl awan
+    for (let i = 0; i < 14; i++) {
+      ctx.save();
+      ctx.globalAlpha = 0.13 + Math.random() * 0.09;
+      ctx.strokeStyle = 'rgba(255,255,255,0.15)';
+      ctx.lineWidth = 2.2 + Math.random();
+      ctx.beginPath();
+      const cx = Math.random() * w, cy = Math.random() * h, r = 40 + Math.random() * 90;
+      for (let t = 0; t < Math.PI * 2; t += 0.13) {
+        ctx.lineTo(cx + Math.cos(t) * r * (0.7 + Math.random() * 0.3), cy + Math.sin(t) * r * (0.7 + Math.random() * 0.3));
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+    noiseDots(500, null, [0.03, 0.09], 0.025);
   } else {
-    // generic: base with subtle spots
-    noiseDots(600, () => shadeColor(baseHex, -10 + Math.random() * 20), [0.04, 0.2], 0.02);
+    // generic: base dengan bintik, swirl, variasi warna
+    noiseDots(900, () => shadeColor(baseHex, -18 + Math.random() * 36), [0.07, 0.25], 0.025);
+    for (let i = 0; i < 8; i++) {
+      ctx.save();
+      ctx.globalAlpha = 0.13 + Math.random() * 0.09;
+      ctx.strokeStyle = 'rgba(255,255,255,0.13)';
+      ctx.lineWidth = 1.7 + Math.random();
+      ctx.beginPath();
+      const cx = Math.random() * w, cy = Math.random() * h, r = 30 + Math.random() * 70;
+      for (let t = 0; t < Math.PI * 2; t += 0.16) {
+        ctx.lineTo(cx + Math.cos(t) * r * (0.7 + Math.random() * 0.3), cy + Math.sin(t) * r * (0.7 + Math.random() * 0.3));
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 
   ctx.globalAlpha = 1;
