@@ -453,7 +453,7 @@ const raycaster = new THREE.Raycaster();
 const mouse = new THREE.Vector2();
 const CLICKABLE_DISTANCE = 235; // max camera->object distance to allow click-to-focus (increased)
 const FOCUS_DURATION = 450; // ms (snappier)
-const NAV_FOCUS_DURATION = 600; // ms for nav toggles (snappier)
+const NAV_FOCUS_DURATION = 380; // ms for nav toggles (reduced for faster response)
 
 // objects that can be clicked (planets + sun). Forward-declared so event listeners
 // defined earlier can reference it without Temporal Dead Zone issues.
@@ -527,6 +527,13 @@ function navigateFocus(dir, opts = {}) {
   if (next >= list.length) next = 0;
   const obj = list[next];
   if (!obj) return;
+  
+  // PERBAIKAN: Fade panel secara paralel dengan animasi kamera (tidak menunggu)
+  if (!opts.keepPanel) {
+    const panelEl = document.getElementById('ss-info-panel');
+    if (panelEl) panelEl.classList.add('ss-hidden-step');
+  }
+  
   // If it's the sun, use the sun click behavior: if far -> focus, else show info
   try {
     const objWorldPos = new THREE.Vector3();
@@ -535,48 +542,30 @@ function navigateFocus(dir, opts = {}) {
     const camDistToObj = camera.position.distanceTo(objWorldPos);
     if (obj === sun) {
       if (camDistToObj > (SUN_MIN_DISTANCE + 6)) {
-        // focus on sun after fading panel (or immediately if keepPanel requested)
-        const doFocus = () => {
-          focusState.followObjectRef = obj;
-          focusState.followObject = false;
-          if (controls) controls.enabled = false;
-          // snap pivot to object immediately so camera motion feels immediate, then lerp camera position
-          try { if (controls) { controls.target.copy(objWorldPos); controls._clampTarget && controls._clampTarget(); } } catch(e) {}
-          startFocusOn(obj, opts.keepPanel ? NAV_FOCUS_DURATION : undefined);
-          // re-enable nav buttons after navigation duration
-          setTimeout(() => _disableNavButtons(false), opts.keepPanel ? NAV_FOCUS_DURATION : FOCUS_DURATION);
-        };
-        // Start camera motion immediately to avoid jump; fade panel in parallel if not keeping it
-        if (!opts.keepPanel) {
-          const panelEl = document.getElementById('ss-info-panel'); if (panelEl) panelEl.classList.add('ss-hidden-step');
-        }
-        doFocus();
+        // PERBAIKAN: Mulai focus SEGERA tanpa delay
+        focusState.followObject = false;
+        if (controls) controls.enabled = false;
+        startFocusOn(obj, opts.keepPanel ? NAV_FOCUS_DURATION : FOCUS_DURATION);
+        // re-enable nav buttons after animation duration
+        setTimeout(() => _disableNavButtons(false), opts.keepPanel ? NAV_FOCUS_DURATION : FOCUS_DURATION);
       } else {
-        // already near: just refresh/show info (no camera move). Show immediately if keepPanel, otherwise fade-then-show
-  const doShow = () => { showInfoForObject(obj); _disableNavButtons(false); };
+        // already near: just refresh/show info (no camera move)
         focusState.followObjectRef = obj;
         focusState.followObject = false;
         focusState.followOffset.copy(camera.position).sub(objWorldPos);
         if (controls) { controls.enabled = true; controls.enablePan = true; }
-  // show immediately; avoid delaying camera or panel to prevent jumpy behavior
-  doShow();
+        showInfoForObject(obj);
+        _disableNavButtons(false);
       }
     } else {
-      // planets: focus and use NAV_FOCUS_DURATION when triggered from nav buttons to make movement smoother
-      const doPlanetFocus = () => {
-  focusState.followObjectRef = obj;
-  if (controls) controls.enabled = false;
-  try { if (controls) { controls.target.copy(objWorldPos); controls._clampTarget && controls._clampTarget(); } } catch(e) {}
-  startFocusOn(obj, opts.keepPanel ? NAV_FOCUS_DURATION : undefined);
-  setTimeout(() => _disableNavButtons(false), opts.keepPanel ? NAV_FOCUS_DURATION : FOCUS_DURATION);
-      };
-      // start motion immediately; fade panel in parallel if not keeping it
-      if (!opts.keepPanel) {
-        const panelEl = document.getElementById('ss-info-panel'); if (panelEl) panelEl.classList.add('ss-hidden-step');
-      }
-      doPlanetFocus();
+      // PERBAIKAN: planets - mulai focus SEGERA tanpa delay
+      if (controls) controls.enabled = false;
+      startFocusOn(obj, opts.keepPanel ? NAV_FOCUS_DURATION : FOCUS_DURATION);
+      setTimeout(() => _disableNavButtons(false), opts.keepPanel ? NAV_FOCUS_DURATION : FOCUS_DURATION);
     }
-  } catch (e) {}
+  } catch (e) {
+    _disableNavButtons(false);
+  }
 }
 
 let focusState = {
@@ -651,6 +640,10 @@ function startFocusOn(object) {
   }
   // determine if object provides a desired focus distance
   const desiredDist = object && object.userData && typeof object.userData.focusDistance === 'number' ? object.userData.focusDistance : null;
+  
+  // PERBAIKAN: Set followObjectRef sekarang sebelum animasi dimulai
+  focusState.followObjectRef = object;
+  
   if (arguments.length > 1) {
     const dur = arguments[1];
     startFocusOnPosition(objPos, radius, dur, desiredDist);
@@ -764,8 +757,6 @@ if (canvas) {
         focusState.followStar = false;
         // immediately stop following the previous object
         focusState.followObject = false;
-        // set the new object to follow after focus completes
-        focusState.followObjectRef = picked;
         // disable controls during smooth focus to avoid input fighting the lerp
         if (controls) controls.enabled = false;
         // Clicking logic: if Sun and already focused -> show info immediately (like planets)
@@ -809,7 +800,7 @@ if (canvas) {
             if (controls) { controls.enabled = true; controls.enablePan = false; }
           } catch (e) { if (controls) controls.enabled = true; }
         } else {
-          // normal focus for planets
+          // normal focus for planets (startFocusOn will set followObjectRef)
           startFocusOn(picked);
         }
       }
@@ -2000,25 +1991,28 @@ function animate() {
         const posAttr = extraStars.geometry.getAttribute('position');
         const idx = focusState.starFocus.index;
         const starPos = new THREE.Vector3(posAttr.getX(idx), posAttr.getY(idx), posAttr.getZ(idx));
-  focusState.followOffset.copy(camera.position).sub(starPos);
-  focusState.followStar = true;
-  // keep manual controls enabled so user can rotate/zoom while following
-  if (controls) controls.enabled = true;
+        focusState.followOffset.copy(camera.position).sub(starPos);
+        focusState.followStar = true;
+        // keep manual controls enabled so user can rotate/zoom while following
+        if (controls) controls.enabled = true;
       } else {
         focusState.followStar = false;
 
-        // if user intended to follow a mesh object (sun, planet, moon), compute offset
-        // Special-case the sun: clicking the sun zooms in but should leave the camera free
-        // (no automatic following), so we do not enable followObject for the sun.
+        // PERBAIKAN: if user intended to follow a mesh object, compute offset dengan posisi AKTUAL sekarang
         if (focusState.followObjectRef) {
-          // get world position of the object
+          // get CURRENT world position of the object (bukan posisi lama)
           const objWorldPos = new THREE.Vector3();
           if (focusState.followObjectRef.getWorldPosition) {
             focusState.followObjectRef.getWorldPosition(objWorldPos);
           } else if (focusState.followObjectRef.position) {
             objWorldPos.copy(focusState.followObjectRef.position);
           }
+          // PERBAIKAN: Hitung offset dari posisi kamera FINAL ke posisi object SEKARANG
           focusState.followOffset.copy(camera.position).sub(objWorldPos);
+          // Update controls.target ke posisi object sekarang
+          controls.target.copy(objWorldPos);
+          controls._clampTarget && controls._clampTarget();
+          
           // enforce per-object min zoom distance if provided
           try {
             const fud = focusState.followObjectRef.userData && typeof focusState.followObjectRef.userData.focusDistance === 'number' ? focusState.followObjectRef.userData.focusDistance : null;
@@ -2045,8 +2039,8 @@ function animate() {
           focusState.followObject = false;
           if (controls) controls.enabled = true;
         }
-  // show info panel for the focused mesh (sun or planet)
-  try { if (focusState.followObjectRef) showInfoForObject(focusState.followObjectRef); } catch (e) {}
+        // show info panel for the focused mesh (sun or planet)
+        try { if (focusState.followObjectRef) showInfoForObject(focusState.followObjectRef); } catch (e) {}
       }
     }
   }
@@ -2120,17 +2114,24 @@ function animate() {
     const objWorldPos = new THREE.Vector3();
     if (obj.getWorldPosition) obj.getWorldPosition(objWorldPos);
     else if (obj.position) objWorldPos.copy(obj.position);
-  // Smooth follow: lerp camera position towards object world pos + offset
-  const desiredCamObj = new THREE.Vector3().copy(objWorldPos).add(focusState.followOffset);
-  const prevTargetObj = controls.target.clone();
-  if (!_userInteracting) camera.position.lerp(desiredCamObj, 0.18);
-  // translate camera by target delta so zoom distance stays the same
-  const deltaObj = new THREE.Vector3().subVectors(objWorldPos, prevTargetObj);
-  camera.position.add(deltaObj);
-  // Lock the controls.target directly to the object's world position so rotation pivots around it
-  controls.target.copy(objWorldPos);
-  // While following, disable panning
-  if (controls) controls.enablePan = false;
+    
+    // PERBAIKAN: Smooth follow tanpa duplicate delta translation
+    // Hitung posisi camera yang diinginkan
+    const desiredCamObj = new THREE.Vector3().copy(objWorldPos).add(focusState.followOffset);
+    
+    // Jika user tidak sedang interact, lerp camera ke posisi yang diinginkan
+    if (!_userInteracting) {
+      camera.position.lerp(desiredCamObj, 0.18);
+    } else {
+      // Jika user sedang interact, update offset dari posisi camera sekarang
+      focusState.followOffset.copy(camera.position).sub(objWorldPos);
+    }
+    
+    // Lock controls.target ke posisi object
+    controls.target.copy(objWorldPos);
+    
+    // While following, disable panning
+    if (controls) controls.enablePan = false;
     controls._clampTarget && controls._clampTarget();
     controls._clampCameraPosition && controls._clampCameraPosition();
   }
